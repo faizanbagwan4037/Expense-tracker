@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Expense Tracker</title>
+  <style>
+    /* CSS = how the page LOOKS. Colours are defined once here and reused. */
+    :root {
+      --bg: #eef2ee; --card: #fff; --ink: #1d2b24; --muted: #6b7b72;
+      --accent: #1f6f50; --danger: #c0281b; --line: #d9e1db; --tint: #f4f7f4;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; padding: 24px 16px; background: var(--bg); color: var(--ink);
+           font-family: Georgia, "Times New Roman", serif; }
+    .app { max-width: 520px; margin: 0 auto; background: var(--card);
+           border-radius: 14px; padding: 24px; border: 1px solid var(--line); }
+    h1 { margin: 0 0 16px; font-size: 1.4rem; }
+    h2 { margin: 0 0 8px; font-size: 1rem; }
+    input, select, button { font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); }
+    input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+    /* Budget + month pickers sit side by side */
+    .top { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+    .top label { display: grid; gap: 6px; font-size: 0.9rem; color: var(--muted); }
+
+    .total { background: var(--tint); border: 1px solid var(--line); border-radius: 10px;
+             padding: 16px 20px; margin-bottom: 20px; }
+    .total span { font-size: 0.9rem; color: var(--muted); }
+    .total strong { display: block; font-size: 2.2rem; margin-top: 4px; color: var(--accent); }
+    .total strong.over { color: var(--danger); }   /* added by JavaScript when over budget */
+
+    /* Category bar chart: label | bar | amount */
+    .bar-row { display: grid; grid-template-columns: 60px 1fr 90px; align-items: center;
+               gap: 10px; margin-bottom: 8px; font-size: 0.9rem; }
+    .track { background: var(--tint); border: 1px solid var(--line); border-radius: 6px; height: 14px; overflow: hidden; }
+    .fill { background: var(--accent); height: 100%; width: 0; transition: width 0.3s; }
+    .bar-row .val { text-align: right; }
+    #summary { margin-bottom: 20px; }
+
+    .form { display: grid; gap: 10px; margin-bottom: 20px; }
+    #addBtn { background: var(--ink); color: #fff; border: none; cursor: pointer; }
+    #addBtn:hover { background: #000; }
+    #cancelBtn { background: none; cursor: pointer; }
+    #message { color: var(--danger); min-height: 1.2em; margin: 0 0 12px; font-size: 0.9rem; }
+
+    ul { list-style: none; margin: 0; padding: 0; }
+    li { display: flex; align-items: center; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+    li:last-child { border-bottom: none; }
+    li.editing { background: var(--tint); }
+    .info { flex: 1; }
+    .info small { color: var(--muted); }
+    .amount { font-weight: bold; }
+    .edit, .delete { background: none; cursor: pointer; padding: 6px 10px; }
+    .edit { color: var(--accent); border: 1px solid var(--accent); }
+    .edit:hover { background: var(--accent); color: #fff; }
+    .delete { color: var(--danger); border: 1px solid var(--danger); }
+    .delete:hover { background: var(--danger); color: #fff; }
+    .empty { color: var(--muted); text-align: center; padding: 16px 0; }
+    #clearBtn { margin-top: 16px; width: 100%; background: none; color: var(--danger);
+                border: 1px solid var(--line); cursor: pointer; }
+    #clearBtn:hover { border-color: var(--danger); }
+  </style>
+</head>
+
+<body>
+  <!-- HTML = the STRUCTURE of the page -->
+  <main class="app">
+    <h1>Expense Tracker</h1>
+
+    <!-- Monthly budget and which month to view -->
+    <div class="top">
+      <label>Monthly budget (₹)
+        <input id="budget" type="number" min="0" step="1" placeholder="e.g. 10000">
+      </label>
+      <label>Month
+        <input id="month" type="month">
+      </label>
+    </div>
+
+    <!-- Total for the chosen month. Turns red when over budget -->
+    <div class="total">
+      <span>Total spent</span>
+      <strong id="total">₹0.00</strong>
+      <span id="budgetStatus"></span>
+    </div>
+
+    <h2>By category</h2>
+    <div id="summary"></div>
+
+    <!-- Inputs: name, amount, category, date -->
+    <div class="form">
+      <input id="name" type="text" placeholder="What did you spend on? (e.g. Lunch)">
+      <input id="amount" type="number" min="0" step="0.01" placeholder="Amount in ₹">
+      <select id="category">
+        <option>Food</option><option>Travel</option><option>Bills</option><option>Other</option>
+      </select>
+      <input id="date" type="date" aria-label="Date of expense">
+      <button id="addBtn">Add expense</button>
+      <button id="cancelBtn" hidden>Cancel editing</button>
+    </div>
+
+    <p id="message"></p>
+    <ul id="list"></ul>
+    <button id="clearBtn">Clear all expenses</button>
+  </main>
+
+  <script>
+    /* JavaScript = the BEHAVIOUR (what happens when you click). */
+
+    /* 1. Grab the page elements we need (getElementById finds an element by its id) */
+    const $ = (id) => document.getElementById(id);   // short helper so we type less
+    const nameInput = $("name"), amountInput = $("amount"), categoryInput = $("category"),
+          dateInput = $("date"), monthInput = $("month"), budgetInput = $("budget"),
+          addBtn = $("addBtn"), cancelBtn = $("cancelBtn"), clearBtn = $("clearBtn"),
+          message = $("message"), list = $("list"), summary = $("summary"),
+          totalDisplay = $("total"), budgetStatus = $("budgetStatus");
+
+    const categories = ["Food", "Travel", "Bills", "Other"];  // used by the bar chart
+
+    /* Today's date as "YYYY-MM-DD" using the user's LOCAL time zone */
+    function todayStr() {
+      const d = new Date();
+      return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" +
+             String(d.getDate()).padStart(2, "0");
+    }
+
+    /* 2. Load saved data. localStorage only stores text, so lists are
+          saved as JSON text and turned back with JSON.parse. */
+    let expenses = JSON.parse(localStorage.getItem("expenses")) || [];
+    let budget = parseFloat(localStorage.getItem("budget")) || 0;
+    let editingId = null;   // null = adding; a number = the expense being edited
+
+    /* Expenses saved by the older version have no date, so give them today's */
+    expenses.forEach(function (e) { if (!e.date) e.date = todayStr(); });
+
+    /* Set the starting values of the inputs */
+    if (budget > 0) budgetInput.value = budget;
+    monthInput.value = todayStr().slice(0, 7);   // "YYYY-MM"
+    dateInput.value = todayStr();
+
+    /* 3. Save expenses to localStorage */
+    function saveExpenses() { localStorage.setItem("expenses", JSON.stringify(expenses)); }
+
+    /* 4. Draw everything. Called after every change so the screen matches the data. */
+    function render() {
+      /* Only show expenses from the chosen month, newest first */
+      const month = monthInput.value || todayStr().slice(0, 7);
+      const shown = expenses
+        .filter(function (e) { return e.date.slice(0, 7) === month; })
+        .sort(function (a, b) { return b.date.localeCompare(a.date) || b.id - a.id; });
+
+      list.innerHTML = "";
+      let total = 0;
+      const byCategory = {};
+      categories.forEach(function (c) { byCategory[c] = 0; });
+
+      if (shown.length === 0) {
+        list.innerHTML = '<li class="empty">No expenses this month. Add one above.</li>';
+      }
+
+      shown.forEach(function (expense) {
+        total += expense.amount;
+        byCategory[expense.category] = (byCategory[expense.category] || 0) + expense.amount;
+
+        const li = document.createElement("li");
+        if (expense.id === editingId) li.className = "editing";
+
+        /* textContent (not innerHTML) keeps typed text from breaking the page */
+        const info = document.createElement("div");
+        info.className = "info";
+        const nameEl = document.createElement("div");
+        nameEl.textContent = expense.name;
+        const metaEl = document.createElement("small");
+        metaEl.textContent = expense.category + " · " + expense.date;
+        info.append(nameEl, metaEl);
+
+        const amountEl = document.createElement("div");
+        amountEl.className = "amount";
+        amountEl.textContent = "₹" + expense.amount.toFixed(2);
+
+        const edit = document.createElement("button");
+        edit.className = "edit";
+        edit.textContent = "Edit";
+        edit.addEventListener("click", function () { startEdit(expense.id); });
+
+        const del = document.createElement("button");
+        del.className = "delete";
+        del.textContent = "Delete";
+        del.addEventListener("click", function () { deleteExpense(expense.id); });
+
+        li.append(info, amountEl, edit, del);
+        list.appendChild(li);
+      });
+
+      /* Total + budget check (red when over budget) */
+      totalDisplay.textContent = "₹" + total.toFixed(2);
+      const isOver = budget > 0 && total > budget;
+      totalDisplay.classList.toggle("over", isOver);
+      if (budget <= 0) budgetStatus.textContent = "Set a monthly budget to track it.";
+      else if (isOver) budgetStatus.textContent = "Over budget by ₹" + (total - budget).toFixed(2);
+      else budgetStatus.textContent = "₹" + (budget - total).toFixed(2) + " left of ₹" + budget.toFixed(2);
+
+      /* Category bar chart: each bar's width is that category's share of the total */
+      summary.innerHTML = "";
+      Object.keys(byCategory).forEach(function (c) {
+        const percent = total > 0 ? (byCategory[c] / total) * 100 : 0;
+        const row = document.createElement("div");
+        row.className = "bar-row";
+        row.innerHTML = '<span></span><div class="track"><div class="fill"></div></div><span class="val"></span>';
+        row.children[0].textContent = c;
+        row.querySelector(".fill").style.width = percent + "%";
+        row.children[2].textContent = "₹" + byCategory[c].toFixed(2);
+        summary.appendChild(row);
+      });
+    }
+
+    /* 5. Add a new expense, or save changes when editing */
+    function addExpense() {
+      const name = nameInput.value.trim();
+      const amount = parseFloat(amountInput.value);
+      const date = dateInput.value || todayStr();   // use today if the date is empty
+
+      if (name === "" || isNaN(amount) || amount <= 0) {
+        message.textContent = "Enter a name and an amount greater than 0.";
+        return;
+      }
+
+      if (editingId !== null) {
+        const expense = expenses.find(function (e) { return e.id === editingId; });
+        expense.name = name; expense.amount = amount;
+        expense.category = categoryInput.value; expense.date = date;
+      } else {
+        expenses.push({ id: Date.now(), name: name, amount: amount,
+                        category: categoryInput.value, date: date });
+      }
+
+      monthInput.value = date.slice(0, 7);   // jump to the month you just added to
+      saveExpenses();
+      resetForm();
+      render();
+    }
+
+    /* 6. Delete one expense (filter keeps everything EXCEPT this id) */
+    function deleteExpense(id) {
+      expenses = expenses.filter(function (e) { return e.id !== id; });
+      if (id === editingId) resetForm();
+      saveExpenses();
+      render();
+    }
+
+    /* 7. Edit: put the expense back into the form */
+    function startEdit(id) {
+      const e = expenses.find(function (x) { return x.id === id; });
+      editingId = id;
+      nameInput.value = e.name; amountInput.value = e.amount;
+      categoryInput.value = e.category; dateInput.value = e.date;
+      addBtn.textContent = "Save changes";
+      cancelBtn.hidden = false;
+      message.textContent = "";
+      nameInput.focus();
+      render();
+    }
+
+    /* Go back to "add" mode and clear the form */
+    function resetForm() {
+      editingId = null;
+      nameInput.value = ""; amountInput.value = ""; dateInput.value = todayStr();
+      addBtn.textContent = "Add expense";
+      cancelBtn.hidden = true;
+      message.textContent = "";
+      nameInput.focus();
+    }
+
+    /* 8. Connect events to functions */
+    addBtn.addEventListener("click", addExpense);
+    cancelBtn.addEventListener("click", function () { resetForm(); render(); });
+    amountInput.addEventListener("keydown", function (e) { if (e.key === "Enter") addExpense(); });
+    monthInput.addEventListener("input", render);   // changing month redraws
+
+    budgetInput.addEventListener("input", function () {
+      budget = parseFloat(budgetInput.value) || 0;
+      localStorage.setItem("budget", budget);
+      render();
+    });
+
+    /* Clear all: confirm() shows an OK / Cancel box so it can't happen by accident */
+    clearBtn.addEventListener("click", function () {
+      if (expenses.length === 0) return;
+      if (confirm("Delete ALL expenses from every month? This cannot be undone.")) {
+        expenses = [];
+        saveExpenses();
+        resetForm();
+        render();
+      }
+    });
+
+    /* 9. First draw when the page opens */
+    render();
+  </script>
+</body>
+</html>
