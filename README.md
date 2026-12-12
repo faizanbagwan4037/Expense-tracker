@@ -4,7 +4,7 @@ A simple, beginner-friendly expense tracker built with plain HTML, CSS and JavaS
 
 ![Screenshot](screenshot.png)
 
-**Live demo:** _add your GitHub Pages link here_
+**Live demo:** https://github.com/faizanbagwan4037/Expense-tracker
 
 ## Features
 
